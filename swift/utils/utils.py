@@ -40,6 +40,10 @@ def check_json_format(obj: Any, token_safe: bool = True) -> Any:
     if isinstance(obj, (torch.dtype, torch.device)):
         obj = str(obj)
         return obj[len('torch.'):] if obj.startswith('torch.') else obj
+    if isinstance(obj, np.generic):  # numpy scalar, e.g. np.float32
+        return check_json_format(obj.item(), token_safe)
+    if isinstance(obj, np.ndarray):
+        return check_json_format(obj.tolist(), token_safe)
 
     if isinstance(obj, Sequence):
         res = []
@@ -53,7 +57,7 @@ def check_json_format(obj: Any, token_safe: bool = True) -> Any:
             else:
                 res[k] = check_json_format(v, token_safe)
     else:
-        if token_safe:
+        if token_safe and hasattr(obj, '__dict__'):
             unsafe_items = {}
             for k, v in obj.__dict__.items():
                 if '_token' in k:
@@ -114,6 +118,20 @@ def deep_getattr(obj, attr: str, default=None):
         else:
             obj = getattr(obj, a, default)
     return obj
+
+
+def get_nested_submodule(obj, name: str, nested: str = 'model'):
+    """Get `obj.<name>`, falling back to `obj.<nested>.<name>`.
+
+    Some transformers architectures move submodules (e.g. Omni visual/audio towers) under the inner model
+    between releases. This keeps the access version-agnostic and fails loudly when neither layout exists.
+    """
+    submodule = getattr(obj, name, None)
+    if submodule is None and nested:
+        submodule = getattr(getattr(obj, nested, None), name, None)
+    if submodule is None:
+        raise AttributeError(f'{type(obj).__name__} has no `{name}` submodule')
+    return submodule
 
 
 def seed_everything(seed: Optional[int] = None, full_determinism: bool = False) -> int:
